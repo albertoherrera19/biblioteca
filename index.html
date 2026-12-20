@@ -1,0 +1,29 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Biblioteca</title><meta name="referrer" content="no-referrer">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0d10;color:#eee;font:16px system-ui,sans-serif}form{display:flex;flex-direction:column;gap:12px;width:min(320px,88vw)}input{padding:13px;border-radius:10px;border:1px solid #333;background:#16161b;color:#fff;font-size:16px}button{padding:13px;border:0;border-radius:10px;background:#ffd400;color:#111;font-weight:600;font-size:16px}#m{min-height:1.2em;color:#f99;font-size:14px;text-align:center}.oc{display:none}</style></head>
+<body><form id="f" class="oc"><input id="p" type="password" placeholder="Frase" autocomplete="current-password" autocapitalize="none" spellcheck="false"><button>Entrar</button><div id="m"></div></form><div id="c">Cargando…</div>
+<script>
+const BD = "bib_llaves", $ = (i) => document.getElementById(i), f = $("f"), m = $("m"), cg = $("c");
+const u = (s) => Uint8Array.from(atob(s), (x) => x.charCodeAt(0));
+const bd = () => new Promise((ok, mal) => { const r = indexedDB.open(BD, 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
+async function usa(modo, fn) { const d = await bd(); try { return await new Promise((ok, mal) => { const t = d.transaction("k", modo), q = fn(t.objectStore("k")); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => mal(t.error); }); } finally { d.close(); } }
+async function info() { const r = await fetch("d.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw { red: 1 }; return r.json(); }
+async function sirve(aes, d) { const p = u(d.p); try { await crypto.subtle.decrypt({ name: "AES-GCM", iv: p.subarray(0, 12) }, aes, p.subarray(12)); return true; } catch (_) { return false; } }
+async function saca(pass, d) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+  const b = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: u(d.s), iterations: d.it, hash: "SHA-256" }, base, 512);
+  return { aes: await crypto.subtle.importKey("raw", b.slice(0, 32), "AES-GCM", false, ["decrypt"]), mac: await crypto.subtle.importKey("raw", b.slice(32), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]) };
+}
+async function abre(k) {
+  const n = [...new Uint8Array(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("app.html"))).slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const r = await fetch("x/" + n, { cache: "no-cache" }); if (!r.ok) throw { red: 1 };
+  const b = new Uint8Array(await r.arrayBuffer()), h = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, k.aes, b.subarray(12)));
+  document.open(); document.write(h); document.close();
+}
+function form(msg) { cg.className = "oc"; f.className = ""; m.textContent = msg || ""; }
+const falla = (e) => form("No se pudo cargar (¿sin internet?)");
+f.addEventListener("submit", async (e) => {
+  e.preventDefault(); const p = $("p").value.trim().toLowerCase().replace(/\s+/g, " "); if (!p) return; m.textContent = "Abriendo…";
+  try { const d = await info(), k = await saca(p, d); if (!(await sirve(k.aes, d))) return form("Frase incorrecta"); await usa("readwrite", (s) => s.put(k, "a")); await abre(k); } catch (x) { falla(x); }
+});
+(async () => { try { const k = await usa("readonly", (s) => s.get("a")); if (k && (await sirve(k.aes, await info()))) await abre(k); else form(""); } catch (x) { falla(x); } })();
+</script></body></html>
